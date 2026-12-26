@@ -372,7 +372,7 @@
     .stat{padding:7px 5px}
     .stat .k{font-size:7.5px; letter-spacing:.04em; white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
     .stat .v{font-size:11px}
-    .note{display:none}
+    .note:not(#domainNote){display:none}
     aside{gap:10px; padding:11px 13px}
     main{height:auto; overflow:visible}
     .canvasWrap{flex:none; height:23vh; min-height:140px; max-height:none}
@@ -469,6 +469,7 @@
 
     <div>
       <div class="sec"><span>此刻的误差</span></div>
+      <p class="note" id="domainNote" hidden></p>
       <div class="stats">
         <div class="stat"><div class="k">采样最大绝对误差</div><div class="v" id="sMax">—</div></div>
         <div class="stat"><div class="k">误差 &lt; 10⁻³ 占比</div><div class="v" id="sCov">—</div></div>
@@ -1180,6 +1181,13 @@
   /* ---------- 面板数值 ---------- */
   function updateMeta(){
     const {fn,x0,n,al,coefs,poly,R} = cur;
+
+    const boundary = fn.id === 'inv' ? 1 :
+      fn.id === 'ln' || (fn.id === 'pow' && al < 0) ? -1 : null;
+    const warn = el('domainNote');
+    warn.hidden = boundary === null || boundary < cur.view.xMin || boundary > cur.view.xMax;
+    warn.textContent = warn.hidden ? '' :
+      '窗口含 x = ' + boundary + '，函数在该处无定义。下列统计只含有效样本，不能作为整个区间的误差上界。';
 
     // 最大误差 / 高精度占比
     let maxE = 0, good = 0, total = 0;
