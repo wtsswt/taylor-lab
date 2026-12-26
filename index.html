@@ -738,7 +738,7 @@
       p.set('r', String(+view.xMax.toFixed(9)));
     }
     if(location.hash === '#' + p.toString()) return;
-    try{ history.replaceState(null, '', '#' + p.toString()); }catch(e){}
+    try{ history.replaceState(null, '', '#' + p.toString()); }catch{}
   }
 
   function applyHash(){
@@ -828,7 +828,7 @@
   }
 
   /* ---------- 主图 ---------- */
-  let hover = { on:false, px:0, py:0, x:0 };
+  const hover = { on:false, px:0, py:0, x:0 };
 
   function drawPlot(){
     const {ctx,w,h} = fit(plot);
@@ -919,7 +919,8 @@
       ctx.beginPath();
       seg.forEach((i,idx)=>{
         const px = X(xs[i])-PADL, py = Y(fv[i])-PADT;
-        idx===0 ? ctx.moveTo(px,py) : ctx.lineTo(px,py);
+        if (idx === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
       });
       for(let k=seg.length-1;k>=0;k--){
         ctx.lineTo(X(xs[seg[k]])-PADL, Y(pv[seg[k]])-PADT);
@@ -1153,7 +1154,8 @@
     segs.forEach(seg=>{
       seg.forEach((p,i)=>{
         const py = LY(p.l);
-        i===0 ? ctx.moveTo(X(p.x),py) : ctx.lineTo(X(p.x),py);
+        if (i === 0) ctx.moveTo(X(p.x), py);
+        else ctx.lineTo(X(p.x), py);
       });
     });
     ctx.strokeStyle = '#ff6b81';
@@ -1179,41 +1181,25 @@
   }
 
   /* ---------- 面板数值 ---------- */
-  function updateMeta(){
-    const {fn,x0,n,al,coefs,poly,R} = cur;
-
-    const boundary = fn.id === 'inv' ? 1 :
-      fn.id === 'ln' || (fn.id === 'pow' && al < 0) ? -1 : null;
-    const warn = el('domainNote');
-    warn.hidden = boundary === null || boundary < cur.view.xMin || boundary > cur.view.xMax;
-    warn.textContent = warn.hidden ? '' :
-      '窗口含 x = ' + boundary + '，函数在该处无定义。下列统计只含有效样本，不能作为整个区间的误差上界。';
-
+  function sampleErrors(range, errAt) {
     // 最大误差 / 高精度占比
     let maxE = 0, good = 0, total = 0;
-    for(let i=0;i<=800;i++){
-      const x = cur.view.xMin + (cur.view.xMax-cur.view.xMin)*i/800;
-      if(!fn.inDom(x)) continue;
-      const a = fn.f(x, al), b = poly(x);
-      if(!Number.isFinite(a) || !Number.isFinite(b)) continue;
-      const d = Math.abs(a-b);
+    const intervals = 800;
+    for(let i=0;i<=intervals;i++){
+      const x = range.xMin + (range.xMax-range.xMin)*i/intervals;
+      const d = errAt(x);
+      if (!Number.isFinite(d)) continue;
       total++;
       if(d > maxE) maxE = d;
       if(d < 1e-3) good++;
     }
 
-    el('sMax').innerHTML = total ? htmlNum(maxE) : '—';
-    el('sCov').innerHTML = total ? Math.round(good/total*100)+'<small>%</small>' : '—';
-    el('sR').innerHTML = Number.isFinite(R) ? htmlNum(R) : '<span style="color:var(--f)">∞</span>';
+    return { maxE, good, total };
+  }
 
-    // 10⁻⁶ 对称半宽估计：从 x₀ 向两侧连续满足 |f−P| < 1e−6 的距离
-    const errAt = (x)=>{
-      if(!fn.inDom(x)) return NaN;
-      const a = fn.f(x, al), b = poly(x);
-      if(!Number.isFinite(a) || !Number.isFinite(b)) return NaN;
-      return Math.abs(a-b);
-    };
-    const limit = Math.min(cur.view.xMax-x0, x0-cur.view.xMin);
+  // 两侧都达标才延长区间，越界后用二分法细化。
+  function symmetricWidth(range, x0, errAt) {
+    const limit = Math.min(range.xMax-x0, x0-range.xMin);
     const acceptable = d => errAt(x0-d)<1e-6 && errAt(x0+d)<1e-6;
     let half = 0;
     for(let i=1;i<=256 && limit>0;i++){
@@ -1225,7 +1211,32 @@
       }
       break;
     }
-    el('sHalf').innerHTML = limit>0 && acceptable(0)
+    return { half, limit };
+  }
+
+  function updateMeta(){
+    const {fn,x0,n,al,coefs,poly,R} = cur;
+
+    const boundary = fn.id === 'inv' ? 1 :
+      fn.id === 'ln' || (fn.id === 'pow' && al < 0) ? -1 : null;
+    const warn = el('domainNote');
+    warn.hidden = boundary === null || boundary < cur.view.xMin || boundary > cur.view.xMax;
+    warn.textContent = warn.hidden ? '' :
+      '窗口含 x = ' + boundary + '，函数在该处无定义。下列统计只含有效样本，不能作为整个区间的误差上界。';
+
+    const errAt = (x)=>{
+      if(!fn.inDom(x)) return NaN;
+      const a = fn.f(x, al), b = poly(x);
+      if(!Number.isFinite(a) || !Number.isFinite(b)) return NaN;
+      return Math.abs(a-b);
+    };
+    const { maxE, good, total } = sampleErrors(cur.view, errAt);
+    el('sMax').innerHTML = total ? htmlNum(maxE) : '—';
+    el('sCov').innerHTML = total ? Math.round(good/total*100)+'<small>%</small>' : '—';
+    el('sR').innerHTML = Number.isFinite(R) ? htmlNum(R) : '<span style="color:var(--f)">∞</span>';
+
+    const { half, limit } = symmetricWidth(cur.view, x0, errAt);
+    el('sHalf').innerHTML = limit>0 && errAt(x0)<1e-6
       ? (half===limit ? '≥ ' : '± ') + htmlNum(half) : '—';
 
     // 表达式
@@ -1459,7 +1470,7 @@
       startX = e.clientX; startY = e.clientY;
       startView = {...view};
       wrap.classList.add('grabbing');
-      try{ wrap.setPointerCapture(e.pointerId); }catch(err){}
+      try{ wrap.setPointerCapture(e.pointerId); }catch{}
     });
 
     wrap.addEventListener('pointermove', (e)=>{
